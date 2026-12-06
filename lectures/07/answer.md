@@ -80,11 +80,40 @@
 
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
 
-- どこまで進んだか：基礎 / 実装 / 発展1 / 発展2
-- やったこと：
+- どこまで進んだか：基礎
+- やったこと：演習の STEP 1〜5 を行い（新しい Codespace を作り直して進めた）、公開した画面でログインから回答までを確かめた。そのうえで、基礎の 4 つ（動作・公開範囲・構成・月額試算）を記録した。
 - 基礎の記録（動作・公開範囲・構成・月額試算。実装・発展1・発展2 は下の欄に書きます）：
+  - 動作：
+    - 時刻：2026-12-06T19:46:19Z（日本時間 12/7 4:46）に、画面から 1 回質問した。
+    - 使ったモデル：`us.amazon.nova-lite-v1:0`（ログの `Using model:`）。共有の Bedrock への切り替えの行は出ておらず、自分のアカウントの Bedrock で答えている。
+    - トークン数：入力 15、出力 62、合計 77（`Bedrock response:` の `usage`）。
+    - 実行時間：3354.25 ms（課金対象は 3754 ms）。そのうち初回起動の準備（`Init Duration`）が 399.64 ms。メモリは 128 MB のうち 90 MB を使った。
+  - 公開範囲：
+    - 画面の URL（CloudFront）：URL を知っていれば誰でも開ける。ただし見られるのはログイン画面だけで、チャットはできない。画面のファイルを置いた S3 バケットは一般公開を止めてあり（`aws_s3_bucket_public_access_block` が全部 `true`）、CloudFront からしか読めない。
+    - API（API Gateway の `/chat` への POST）：Cognito のログインのトークンが必要（`COGNITO_USER_POOLS`）。ログインせずに `curl` で呼ぶと 401（Unauthorized）が返り、Lambda は呼ばれない。
+    - サインアップ：画面からはできない（`allow_admin_create_user_only = true`）。使えるのは `terraform.tfvars` の `allowed_emails` に書いたアドレスだけで、そのアドレスに仮のパスワードが届く。
+    - ログインしないとできないこと：質問を送って回答を受け取ること。
+  - 構成（`terraform state list` から、役割ごとに分けた）：
+    - 画面の配信（CDN）：`aws_cloudfront_distribution.website`、`aws_cloudfront_origin_access_control.website`
+    - 画面ファイルの保存：`aws_s3_bucket.website`、`aws_s3_bucket_policy.website`、`aws_s3_bucket_public_access_block.website`、`aws_s3_bucket_cors_configuration.website`、`aws_s3_object.index_html`、`aws_s3_object.config_js`、`aws_s3_object.frontend`（2 つ）
+    - 利用者の認証：`aws_cognito_user_pool.chatbot`、`aws_cognito_user_pool_client.chatbot`、`aws_cognito_user.allowed[0]`
+    - API の入口：`aws_api_gateway_rest_api.chatbot`、`aws_api_gateway_resource.chat`、`aws_api_gateway_method.chat_post`、`aws_api_gateway_authorizer.cognito`、`aws_api_gateway_integration.chat_post`、`aws_api_gateway_deployment.chatbot`、`aws_api_gateway_stage.prod`、ほかに CORS 用の `options` と `gateway_response.cors`
+    - アプリの処理：`aws_lambda_function.chat`、`aws_lambda_permission.api_gateway`、`aws_iam_role.chat_lambda`、`aws_iam_role_policy_attachment.chat_lambda_basic`
+    - 回答の生成（Bedrock を呼ぶ権限）：`aws_iam_role_policy.chat_lambda_bedrock`
+    - ログ：`aws_cloudwatch_log_group.chat_lambda`（保存は 7 日）
+    - `data.` で始まるものは、作ったものではなく、既にある情報を読み取ったもの（アカウント ID、リージョン、ポリシーの文書など）。
+  - 月額試算（推論の分だけ）：
+    - 前提：利用者 100 人 × 1 日 10 回 × 20 日 = 月 20,000 回（problem.md の例と同じ）。1 回あたり入力 15・出力 62 トークン（STEP 5 の 1 回目の `usage`）。
+    - 単価（Nova Lite・us-east-1・オンデマンド）：入力 $0.00006 / 1,000 トークン、出力 $0.00024 / 1,000 トークン（AWS の Price List API の `AmazonBedrock/current/us-east-1` の `USE1-NovaLite-input-tokens` と `USE1-NovaLite-output-tokens`、2026-12-04 発行の版）。
+    - 計算：20,000 ×（15 × 0.00006 + 62 × 0.00024）÷ 1,000 = 20,000 × 0.00001578 = 約 $0.32 / 月。
+    - 注意：会話を続けると、前のやり取りも入力に入るので、入力トークンは回を追うごとに増える。仮に 1 回あたり入力 500・出力 200 トークンになると、20,000 ×（500 × 0.00006 + 200 × 0.00024）÷ 1,000 = 約 $1.56 / 月。
+    - Lambda・API Gateway・CloudFront・S3・CloudWatch Logs の料金と、無料利用枠は、この計算に入れていない。
 - AI ツールを使った箇所と、自分で確かめた範囲：
+  - AI（Claude）を使った箇所：手順と用語（バケット、ビルド、plan、CloudFront）の説明、plan の中で見るべき所の案内、Nova Lite の単価の取得（AWS の Price List API）、answer.md の文の下書き。
+  - 自分で確かめた範囲：コマンドはすべて自分で打った。plan の最後の行が 36 to add・0 to change・0 to destroy であること、apply の結果、画面でのログインと回答、ログイン前の 401、ログのモデル名とトークン数、`terraform state list` の一覧は、自分の画面で確かめた。
 - 気づき・疑問：
+  - 同じアプリでも、画面の URL は誰でも開けるのに、チャットの API はログインしないと使えない。「見える」と「使える」で守り方が分かれていた。
+  - 1 回の推論は 1 円にも満たない。使う人と回数が増えたときや、会話が長くなったときに、どこまで増えるかを先に計算しておく必要があると思った。
 
 ### 実装 の記録
 
