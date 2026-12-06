@@ -4,23 +4,77 @@
 
 <!-- アカウント ID・メールアドレス・トークン・パスワード・画面の URL は書かないでください。`aws sts get-caller-identity` の `Arn` にはメールアドレスが含まれるので貼りません。plan は、problem.md の STEP 3 の手順 5 のコマンド（`terraform show -no-color day7.tfplan | sed ...`）の結果から貼ります。終わらなかった STEP は、空欄のままでかまいません。 -->
 
-- STEP 3 の plan の最後の行：
+- STEP 3 の plan の最後の行：Plan: 36 to add, 0 to change, 0 to destroy.
 - STEP 3 の plan のうち、`aws_lambda_function.chat` のブロック（`# aws_lambda_function.chat will be created` の行から、対応する `}` まで）：
 
 ```text
+  # aws_lambda_function.chat will be created
+  + resource "aws_lambda_function" "chat" {
+      + architectures                  = (known after apply)
+      + arn                            = (known after apply)
+      + code_sha256                    = (known after apply)
+      + filename                       = "./.build/chat_lambda.zip"
+      + function_name                  = "simplechat-chat"
+      + handler                        = "index.lambda_handler"
+      + id                             = (known after apply)
+      + invoke_arn                     = (known after apply)
+      + last_modified                  = (known after apply)
+      + memory_size                    = 128
+      + package_type                   = "Zip"
+      + publish                        = false
+      + qualified_arn                  = (known after apply)
+      + qualified_invoke_arn           = (known after apply)
+      + region                         = "us-east-1"
+      + reserved_concurrent_executions = -1
+      + response_streaming_invoke_arn  = (known after apply)
+      + role                           = (known after apply)
+      + runtime                        = "python3.14"
+      + signing_job_arn                = (known after apply)
+      + signing_profile_version_arn    = (known after apply)
+      + skip_destroy                   = false
+      + source_code_hash               = "97za2F2JQ5p2DkQFhVZZKgsRebHPG5rElraaqnXIPoM="
+      + source_code_size               = (known after apply)
+      + tags_all                       = {
+          + "Environment" = "Dev"
+          + "ManagedBy"   = "Terraform"
+          + "Project"     = "simplechat"
+        }
+      + timeout                        = 30
+      + version                        = (known after apply)
 
+      + environment {
+          + variables = {
+              + "MODEL_ID"                = "us.amazon.nova-lite-v1:0"
+              + "SHARED_BEDROCK_ROLE_ARN" = "arn:aws:iam::<ACCOUNT_ID>:role/simplechat-shared-bedrock"
+            }
+        }
+
+      + ephemeral_storage (known after apply)
+
+      + logging_config (known after apply)
+
+      + tracing_config (known after apply)
+    }
 ```
 
-- STEP 4 の apply の最後の行：
-- STEP 4 の `cloudfront_distribution_id`：
-- STEP 5 のログイン前の API の結果（`curl` の 1 行目）：
+- STEP 4 の apply の最後の行：Apply complete! Resources: 36 added, 0 changed, 0 destroyed.
+- STEP 4 の `cloudfront_distribution_id`：E2LVEPU60INYLR
+- STEP 5 のログイン前の API の結果（`curl` の 1 行目）：HTTP/2 401
 - STEP 5 の Lambda のログ（STEP 5 の手順 7 のコマンドで表示された行）：
 
 ```text
-
+2026-12-06T19:46:19.425000+00:00 2026/12/06/[$LATEST]75b40cc89ced4a6c92a670302e2e939b Using model: us.amazon.nova-lite-v1:0
+2026-12-06T19:46:20.852000+00:00 2026/12/06/[$LATEST]75b40cc89ced4a6c92a670302e2e939b Bedrock response: {"output": {"message": {"content": [{"text": "こんにちは！私はオープンアシスタントという名前のAIアシスタントです。人間ではありませんが、できる限りお手伝いします。友達のような存在になれるよう努めますので、何か質問や話したいことがあれば、お気軽に教えてくださいね！"}], "role": "assistant"}}, "stopReason": "end_turn", "usage": {"inputTokens": 15, "outputTokens": 62, "totalTokens": 77, "cacheReadInputTokenCount": 0, "cacheWriteInputTokenCount": 0}}
+2026-12-06T19:46:20.866000+00:00 2026/12/06/[$LATEST]75b40cc89ced4a6c92a670302e2e939b REPORT RequestId: 2281e795-cff9-4555-b378-85bf3be2002e       Duration: 3354.25 ms    Billed Duration: 3754 ms  Memory Size: 128 MB      Max Memory Used: 90 MB  Init Duration: 399.64 ms
 ```
 
 - 気づき・疑問：
+  - 自己紹介を頼んだら、モデルが「オープンアシスタントという名前のAIアシスタント」と名乗った。アプリ側でモデルに名前や役割を渡していないので、モデルがそれらしい名前を作って答えている。人に使ってもらうなら、名前や役割を最初に指示として渡す必要があると思った。
+  - 自分のアカウントの Bedrock がそのまま使えた。ログに共有の Bedrock への切り替えの行（`Switching`）は出なかった。
+  - ログイン前の API の呼び出しは、Lambda まで届かずに API Gateway で 401 になった。応答のヘッダーに `x-cache: Error from cloudfront` とあり、API の入口も CloudFront を通っていることが分かった。
+  - 1 回の質問は入力 15・出力 62 トークンで、実行時間は約 3.4 秒だった。そのうち `Init Duration` の約 0.4 秒は、Lambda が初めて動くときの準備の時間（コールドスタート）だった。
+  - Lambda に許した Bedrock の操作は `InvokeModel` と `InvokeModelWithResponseStream` の 2 つに絞ってあるが、`Resource` は `"*"` で、呼べるモデルまでは絞っていない。使うモデルの ARN だけに絞れば、もっと安全になると思った。
+  - 疑問：plan の `SHARED_BEDROCK_ROLE_ARN` のアカウント ID も `<ACCOUNT_ID>` に置き換わった。`sed` は 12 桁の数字を全部伏せるので、自分のアカウントか運営のアカウントかは、この表示からは区別できない。
 
 ## 宿題
 
